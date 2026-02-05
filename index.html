@@ -1,0 +1,105 @@
+<!DOCTYPE html><html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Kirana POS</title>
+  <link rel="manifest" href="manifest.json" />
+  <style>
+    body{font-family:system-ui;margin:0;background:#f4f4f4}
+    header{background:#111;color:#fff;padding:12px;text-align:center}
+    section{padding:12px}
+    .card{background:#fff;border-radius:8px;padding:12px;margin-bottom:12px}
+    input,select,button{width:100%;padding:10px;margin-top:6px}
+    button{background:#111;color:#fff;border:none;border-radius:6px}
+    .row{display:flex;gap:8px}
+    .row>*{flex:1}
+  </style>
+</head>
+<body>
+<header>🧾 Kirana POS (Offline)</header><section class="card">
+  <h3>Add Product</h3>
+  <input id="pname" placeholder="Product name" />
+  <div class="row">
+    <input id="price" type="number" placeholder="Price" />
+    <select id="unit"><option value="kg">Per Kg</option><option value="g">Per Gram</option></select>
+  </div>
+  <button onclick="addProduct()">Save Product</button>
+</section><section class="card">
+  <h3>Billing</h3>
+  <select id="productSelect"></select>
+  <div class="row">
+    <input id="qty" type="number" placeholder="Quantity" />
+    <select id="qtyUnit"><option value="kg">Kg</option><option value="g">Gram</option></select>
+  </div>
+  <button onclick="calculate()">Calculate</button>
+  <h2 id="total">₹0</h2>
+  <button onclick="saveBill()">Save Bill</button>
+</section><section class="card">
+  <h3>Today Total</h3>
+  <h2 id="dayTotal">₹0</h2>
+</section><script>
+// SERVICE WORKER
+if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js')}
+
+// INDEXED DB
+let db;
+const req = indexedDB.open('kiranaDB',1);
+req.onupgradeneeded=e=>{
+  db=e.target.result;
+  db.createObjectStore('products',{keyPath:'id',autoIncrement:true});
+  db.createObjectStore('bills',{keyPath:'id',autoIncrement:true});
+};
+req.onsuccess=e=>{db=e.target.result;loadProducts();loadTotal();};
+
+function addProduct(){
+  const tx=db.transaction('products','readwrite');
+  tx.objectStore('products').add({
+    name:pname.value,
+    price:Number(price.value),
+    unit:unit.value
+  });
+  tx.oncomplete=loadProducts;
+}
+
+function loadProducts(){
+  productSelect.innerHTML='';
+  const tx=db.transaction('products');
+  tx.objectStore('products').openCursor().onsuccess=e=>{
+    const c=e.target.result; if(!c) return;
+    const o=document.createElement('option');
+    o.value=c.key; o.text=c.value.name+` (₹${c.value.price}/${c.value.unit})`;
+    productSelect.appendChild(o); c.continue();
+  }
+}
+
+let lastTotal=0;
+function calculate(){
+  const pid=Number(productSelect.value);
+  const q=Number(qty.value);
+  const u=qtyUnit.value;
+  const tx=db.transaction('products');
+  tx.objectStore('products').get(pid).onsuccess=e=>{
+    const p=e.target.result;
+    let qtyKg = u==='g'? q/1000 : q;
+    lastTotal = p.price * qtyKg;
+    total.innerText='₹'+lastTotal.toFixed(2);
+  }
+}
+
+function saveBill(){
+  const tx=db.transaction('bills','readwrite');
+  tx.objectStore('bills').add({amount:lastTotal,date:new Date().toDateString()});
+  tx.oncomplete=loadTotal;
+}
+
+function loadTotal(){
+  let sum=0; const today=new Date().toDateString();
+  const tx=db.transaction('bills');
+  tx.objectStore('bills').openCursor().onsuccess=e=>{
+    const c=e.target.result; if(!c){dayTotal.innerText='₹'+sum;return;}
+    if(c.value.date===today) sum+=c.value.amount;
+    c.continue();
+  }
+}
+</script></body>
+</html>

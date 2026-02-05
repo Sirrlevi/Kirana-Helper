@@ -1,127 +1,136 @@
 <!DOCTYPE html><html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Kirana POS</title>
-  <link rel="manifest" href="manifest.json" />
-  <style>
-    body{font-family:system-ui;margin:0;background:#f4f4f4}
-    header{background:#111;color:#fff;padding:12px;text-align:center}
-    section{padding:12px}
-    .card{background:#fff;border-radius:8px;padding:12px;margin-bottom:12px}
-    input,select,button{width:100%;padding:10px;margin-top:6px}
-    button{background:#111;color:#fff;border:none;border-radius:6px}
-    .row{display:flex;gap:8px}
-    .row>*{flex:1}
-    ul{list-style:none;padding:0}
-    li{display:flex;justify-content:space-between;margin:4px 0}
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kirana POS</title>
+<style>
+body{font-family:system-ui;margin:0;background:#f2f2f2}
+header{background:#111;color:#fff;padding:12px;text-align:center;font-weight:700}
+section{padding:10px}
+.card{background:#fff;border-radius:8px;padding:10px;margin-bottom:10px}
+input,select,button{width:100%;padding:10px;margin-top:6px;font-size:16px}
+button{background:#111;color:#fff;border:none;border-radius:6px}
+.row{display:flex;gap:6px}
+.row>*{flex:1}
+ul{list-style:none;padding:0;margin:0}
+li{display:flex;justify-content:space-between;margin:4px 0}
+.small{font-size:13px;color:#555}
+</style>
 </head>
 <body>
 <header>🧾 Kirana POS (Offline)</header><section class="card">
-  <h3>Add Product</h3>
-  <input id="pname" placeholder="Product name" />
-  <div class="row">
-    <input id="price" type="number" placeholder="Price per Kg" />
-    <select id="unit"><option value="kg">Kg</option></select>
-  </div>
-  <button onclick="addProduct()">Save Product</button>
+<h3>➕ Product Manager</h3>
+<input id="pname" placeholder="Product name">
+<input id="pprice" type="number" placeholder="Normal price ₹/kg">
+<input id="pslabQty" type="number" placeholder="Special slab qty (kg) optional">
+<input id="pslabPrice" type="number" placeholder="Special slab price ₹/kg">
+<button onclick="saveProduct()">Save / Update Product</button>
+<div class="small">Price change affects new bills only</div>
 </section><section class="card">
-  <h3>Billing (Qty ya Rs koi bhi daalo)</h3>
-  <select id="productSelect"></select>  <div class="row">
-    <input id="qty" type="number" placeholder="Quantity" />
-    <select id="qtyUnit"><option value="kg">Kg</option><option value="g">Gram</option></select>
-  </div>  <input id="rs" type="number" placeholder="OR Amount (₹)" /><button onclick="addItem()">Add Item</button>
-
+<h3>🧮 Billing</h3>
+<select id="productSelect"></select>
+<div class="row">
+<input id="qty" type="number" placeholder="Quantity">
+<select id="qtyUnit"><option value="kg">Kg</option><option value="g">Gram</option></select>
+</div>
+<input id="rs" type="number" placeholder="OR Amount ₹">
+<button onclick="addItem()">Add Item</button>
 </section><section class="card">
-  <h3>Current Bill</h3>
-  <ul id="cart"></ul>
-  <h2>Subtotal: ₹<span id="subtotal">0</span></h2>
-  <button onclick="finishBill()">Next Customer</button>
+<h3>🛒 Current Bill</h3>
+<ul id="cart"></ul>
+<h2>Subtotal: ₹<span id="subtotal">0</span></h2>
+<button onclick="nextCustomer()">Next Customer</button>
 </section><section class="card">
-  <h3>Today Total</h3>
-  <h2 id="dayTotal">₹0</h2>
+<h3>📅 Today Sale</h3>
+<h2 id="dayTotal">₹0</h2>
+<div class="small" id="today"></div>
 </section><script>
-if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js')}
+/* ================= CONFIG ================= */
+const todayISO=new Date().toISOString().slice(0,10);
+document.getElementById('today').innerText=todayISO;
 
-let db, cartItems=[];
-const req = indexedDB.open('kiranaDB',1);
+/* ================= INDEXED DB ================= */
+let db,cartItems=[];
+const req=indexedDB.open('kiranaPOS',1);
 req.onupgradeneeded=e=>{
-  db=e.target.result;
-  db.createObjectStore('products',{keyPath:'id',autoIncrement:true});
-  db.createObjectStore('bills',{keyPath:'id',autoIncrement:true});
+ db=e.target.result;
+ db.createObjectStore('products',{keyPath:'id',autoIncrement:true});
+ db.createObjectStore('bills',{keyPath:'id',autoIncrement:true});
 };
-req.onsuccess=e=>{db=e.target.result;loadProducts();loadTotal();};
+req.onsuccess=e=>{db=e.target.result;loadProducts();loadDayTotal();};
 
-function addProduct(){
-  const tx=db.transaction('products','readwrite');
-  tx.objectStore('products').add({name:pname.value,price:Number(price.value)});
-  tx.oncomplete=loadProducts;
+/* ================= PRODUCTS ================= */
+function saveProduct(){
+ const tx=db.transaction('products','readwrite');
+ tx.objectStore('products').add({
+  name:pname.value,
+  price:+pprice.value,
+  slabQty:+pslabQty.value||0,
+  slabPrice:+pslabPrice.value||0
+ });
+ tx.oncomplete=()=>{pname.value=pprice.value=pslabQty.value=pslabPrice.value='';loadProducts();};
 }
 
 function loadProducts(){
-  productSelect.innerHTML='';
-  const tx=db.transaction('products');
-  tx.objectStore('products').openCursor().onsuccess=e=>{
-    const c=e.target.result; if(!c) return;
-    const o=document.createElement('option');
-    o.value=c.key; o.text=`${c.value.name} (₹${c.value.price}/kg)`;
-    productSelect.appendChild(o); c.continue();
-  }
+ productSelect.innerHTML='';
+ db.transaction('products').objectStore('products').openCursor().onsuccess=e=>{
+  const c=e.target.result;if(!c)return;
+  const o=document.createElement('option');
+  o.value=c.key;
+  o.text=`${c.value.name} (₹${c.value.price}/kg)`;
+  productSelect.appendChild(o);c.continue();
+ };
+}
+
+/* ================= BILLING ================= */
+function formatQty(kg){
+ if(kg<1)return Math.round(kg*1000)+"g";
+ const g=Math.round((kg%1)*1000);
+ return Math.floor(kg)+"kg "+(g?g+"g":"");
 }
 
 function addItem(){
-  const pid=Number(productSelect.value);
-  const q=Number(qty.value);
-  const u=qtyUnit.value;
-  const amount=Number(rs.value);
-
-  const tx=db.transaction('products');
-  tx.objectStore('products').get(pid).onsuccess=e=>{
-    const p=e.target.result;
-    let qtyKg=0, price=0;
-
-    if(amount>0){
-      qtyKg = amount / p.price;
-      price = amount;
-    } else {
-      qtyKg = u==='g'? q/1000 : q;
-      price = qtyKg * p.price;
-    }
-
-    cartItems.push({name:p.name,qty:qtyKg,price});
-    renderCart();
-    qty.value=''; rs.value='';
-  }
+ const pid=+productSelect.value;
+ const q=+qty.value;const u=qtyUnit.value;const r=+rs.value;
+ db.transaction('products').objectStore('products').get(pid).onsuccess=e=>{
+  const p=e.target.result;
+  let qtyKg,pricePerKg=p.price;
+  if(r>0){qtyKg=r/p.price;}else{qtyKg=u==='g'?q/1000:q;}
+  if(p.slabQty && qtyKg>=p.slabQty)pricePerKg=p.slabPrice;
+  const total=qtyKg*pricePerKg;
+  cartItems.push({name:p.name,qty:qtyKg,total});
+  qty.value=rs.value='';renderCart();
+ };
 }
 
 function renderCart(){
-  cart.innerHTML=''; let sum=0;
-  cartItems.forEach(i=>{
-    sum+=i.price;
-    const li=document.createElement('li');
-    li.innerText=`${i.name} - ${(i.qty*1000).toFixed(0)}g : ₹${i.price.toFixed(2)}`;
-    cart.appendChild(li);
-  })
-  subtotal.innerText=sum.toFixed(2);
+ cart.innerHTML='';let sum=0;
+ cartItems.forEach(i=>{
+  sum+=i.total;
+  const li=document.createElement('li');
+  li.innerText=`${i.name} – ${formatQty(i.qty)} – ₹${i.total.toFixed(2)}`;
+  cart.appendChild(li);
+ });
+ subtotal.innerText=sum.toFixed(2);
 }
 
-function finishBill(){
-  const total=Number(subtotal.innerText);
-  if(!total) return;
-  const tx=db.transaction('bills','readwrite');
-  tx.objectStore('bills').add({amount:total,date:new Date().toDateString()});
-  cartItems=[]; renderCart(); subtotal.innerText='0'; loadTotal();
+/* ================= DAILY ================= */
+function nextCustomer(){
+ if(!cartItems.length)return;
+ const total=+subtotal.innerText;
+ db.transaction('bills','readwrite').objectStore('bills').add({
+  total,date:todayISO
+ });
+ cartItems=[];renderCart();subtotal.innerText='0';loadDayTotal();
 }
 
-function loadTotal(){
-  let sum=0; const today=new Date().toDateString();
-  const tx=db.transaction('bills');
-  tx.objectStore('bills').openCursor().onsuccess=e=>{
-    const c=e.target.result; if(!c){dayTotal.innerText='₹'+sum;return;}
-    if(c.value.date===today) sum+=c.value.amount;
-    c.continue();
-  }
+function loadDayTotal(){
+ let sum=0;
+ db.transaction('bills').objectStore('bills').openCursor().onsuccess=e=>{
+  const c=e.target.result;if(!c){dayTotal.innerText='₹'+sum;return;}
+  if(c.value.date===todayISO)sum+=c.value.total;
+  c.continue();
+ };
 }
 </script></body>
 </html>

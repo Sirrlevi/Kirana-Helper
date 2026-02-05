@@ -13,6 +13,8 @@
     button{background:#111;color:#fff;border:none;border-radius:6px}
     .row{display:flex;gap:8px}
     .row>*{flex:1}
+    ul{list-style:none;padding:0}
+    li{display:flex;justify-content:space-between;margin:4px 0}
   </style>
 </head>
 <body>
@@ -20,29 +22,29 @@
   <h3>Add Product</h3>
   <input id="pname" placeholder="Product name" />
   <div class="row">
-    <input id="price" type="number" placeholder="Price" />
-    <select id="unit"><option value="kg">Per Kg</option><option value="g">Per Gram</option></select>
+    <input id="price" type="number" placeholder="Price per Kg" />
+    <select id="unit"><option value="kg">Kg</option></select>
   </div>
   <button onclick="addProduct()">Save Product</button>
 </section><section class="card">
-  <h3>Billing</h3>
-  <select id="productSelect"></select>
-  <div class="row">
+  <h3>Billing (Qty ya Rs koi bhi daalo)</h3>
+  <select id="productSelect"></select>  <div class="row">
     <input id="qty" type="number" placeholder="Quantity" />
     <select id="qtyUnit"><option value="kg">Kg</option><option value="g">Gram</option></select>
-  </div>
-  <button onclick="calculate()">Calculate</button>
-  <h2 id="total">₹0</h2>
-  <button onclick="saveBill()">Save Bill</button>
+  </div>  <input id="rs" type="number" placeholder="OR Amount (₹)" /><button onclick="addItem()">Add Item</button>
+
+</section><section class="card">
+  <h3>Current Bill</h3>
+  <ul id="cart"></ul>
+  <h2>Subtotal: ₹<span id="subtotal">0</span></h2>
+  <button onclick="finishBill()">Next Customer</button>
 </section><section class="card">
   <h3>Today Total</h3>
   <h2 id="dayTotal">₹0</h2>
 </section><script>
-// SERVICE WORKER
 if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js')}
 
-// INDEXED DB
-let db;
+let db, cartItems=[];
 const req = indexedDB.open('kiranaDB',1);
 req.onupgradeneeded=e=>{
   db=e.target.result;
@@ -53,11 +55,7 @@ req.onsuccess=e=>{db=e.target.result;loadProducts();loadTotal();};
 
 function addProduct(){
   const tx=db.transaction('products','readwrite');
-  tx.objectStore('products').add({
-    name:pname.value,
-    price:Number(price.value),
-    unit:unit.value
-  });
+  tx.objectStore('products').add({name:pname.value,price:Number(price.value)});
   tx.oncomplete=loadProducts;
 }
 
@@ -67,29 +65,53 @@ function loadProducts(){
   tx.objectStore('products').openCursor().onsuccess=e=>{
     const c=e.target.result; if(!c) return;
     const o=document.createElement('option');
-    o.value=c.key; o.text=c.value.name+` (₹${c.value.price}/${c.value.unit})`;
+    o.value=c.key; o.text=`${c.value.name} (₹${c.value.price}/kg)`;
     productSelect.appendChild(o); c.continue();
   }
 }
 
-let lastTotal=0;
-function calculate(){
+function addItem(){
   const pid=Number(productSelect.value);
   const q=Number(qty.value);
   const u=qtyUnit.value;
+  const amount=Number(rs.value);
+
   const tx=db.transaction('products');
   tx.objectStore('products').get(pid).onsuccess=e=>{
     const p=e.target.result;
-    let qtyKg = u==='g'? q/1000 : q;
-    lastTotal = p.price * qtyKg;
-    total.innerText='₹'+lastTotal.toFixed(2);
+    let qtyKg=0, price=0;
+
+    if(amount>0){
+      qtyKg = amount / p.price;
+      price = amount;
+    } else {
+      qtyKg = u==='g'? q/1000 : q;
+      price = qtyKg * p.price;
+    }
+
+    cartItems.push({name:p.name,qty:qtyKg,price});
+    renderCart();
+    qty.value=''; rs.value='';
   }
 }
 
-function saveBill(){
+function renderCart(){
+  cart.innerHTML=''; let sum=0;
+  cartItems.forEach(i=>{
+    sum+=i.price;
+    const li=document.createElement('li');
+    li.innerText=`${i.name} - ${(i.qty*1000).toFixed(0)}g : ₹${i.price.toFixed(2)}`;
+    cart.appendChild(li);
+  })
+  subtotal.innerText=sum.toFixed(2);
+}
+
+function finishBill(){
+  const total=Number(subtotal.innerText);
+  if(!total) return;
   const tx=db.transaction('bills','readwrite');
-  tx.objectStore('bills').add({amount:lastTotal,date:new Date().toDateString()});
-  tx.oncomplete=loadTotal;
+  tx.objectStore('bills').add({amount:total,date:new Date().toDateString()});
+  cartItems=[]; renderCart(); subtotal.innerText='0'; loadTotal();
 }
 
 function loadTotal(){

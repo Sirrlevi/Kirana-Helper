@@ -2,7 +2,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Kirana POS – Stable Offline Billing</title>
+<title>Kirana POS – Simple & Safe Billing</title>
 <style>
 body{font-family:system-ui,Arial;background:#0f172a;color:#e5e7eb;margin:0}
 .container{max-width:1000px;margin:auto;padding:16px}
@@ -21,26 +21,15 @@ button.danger{background:#dc2626}
 </head>
 <body>
 <div class="container">
-<h2>🧾 Kirana POS (Stable • Offline • Daily)</h2><div class="card">
-<h3>1️⃣ Add / Update Product</h3>
+<h2>🧾 Kirana POS (No Conditional Traps)</h2><div class="card">
+<h3>1️⃣ Product Manager</h3>
 <input id="pname" placeholder="Product name (e.g. Matar)">
 <div class="row">
-<select id="punit">
-<option value="">Unit</option>
-<option value="kg">Kg</option>
-<option value="g">Gram</option>
-</select>
-<input id="pbase" type="number" placeholder="Base price (₹ per kg)">
+<input id="pprice" type="number" placeholder="Price (₹ per kg)">
+<select id="punit"><option value="kg">Kg</option><option value="g">Gram</option></select>
 </div>
-<h4>Conditional Prices</h4>
-<div class="row">
-<input id="cqty" type="number" placeholder="Quantity">
-<select id="cunit"><option value="kg">Kg</option><option value="g">Gram</option></select>
-<input id="cprice" type="number" placeholder="Price ₹">
-</div>
-<button class="secondary" onclick="addCondition()">Add Condition</button>
-<div id="conditions" class="small"></div>
-<button onclick="saveProduct()">Save / Update Product</button>
+<button onclick="saveProduct()">Save / Update</button>
+<div id="productList"></div>
 </div><div class="card">
 <h3>2️⃣ Customer Billing</h3>
 <select id="billProduct"><option value="">Select product</option></select>
@@ -49,107 +38,74 @@ button.danger{background:#dc2626}
 <select id="billUnit"><option value="kg">Kg</option><option value="g">Gram</option></select>
 </div>
 <input id="billRs" type="number" placeholder="OR Amount ₹">
-<button onclick="addToBill()">Add Item</button><div id="billItems"></div>
+<button onclick="addToBill()">Add Item</button>
+<div id="billItems"></div>
 <div class="total">Subtotal: ₹<span id="subtotal">0</span></div>
 <button onclick="nextCustomer()">Next Customer</button>
 </div><div class="card">
-<h3>3️⃣ Today's Total Sale</h3>
+<h3>3️⃣ Today’s Total</h3>
 <div class="total">₹<span id="todayTotal">0</span></div>
 </div>
 </div><script>
-/* ---------------- DATABASE ---------------- */
-let db;
-const DB_NAME='kirana_pos_v2';
-const req=indexedDB.open(DB_NAME,1);
+/* ===== DATABASE ===== */
+let db;const DB='kirana_pos_safe';
+const req=indexedDB.open(DB,1);
 req.onupgradeneeded=e=>{
  db=e.target.result;
  if(!db.objectStoreNames.contains('products'))db.createObjectStore('products',{keyPath:'name'});
  if(!db.objectStoreNames.contains('sales'))db.createObjectStore('sales',{autoIncrement:true});
 };
-req.onsuccess=e=>{db=e.target.result;refreshProducts();refreshToday();};
-req.onerror=()=>alert('IndexedDB error');
+req.onsuccess=e=>{db=e.target.result;loadProducts();loadToday();};
 
-/* ---------------- PRODUCT LOGIC ---------------- */
-let tempConditions=[];
-function addCondition(){
- if(!cqty.value||!cprice.value)return alert('Condition incomplete');
- tempConditions.push({qty:+cqty.value,unit:cunit.value,price:+cprice.value});
- renderConditions();
- cqty.value='';cprice.value='';
-}
-function renderConditions(){
- conditions.innerHTML=tempConditions.map(c=>`${c.qty}${c.unit} → ₹${c.price}`).join('<br>');
-}
+/* ===== PRODUCTS ===== */
 function saveProduct(){
- if(!pname.value||!punit.value||!pbase.value)return alert('Fill all product fields');
- const product={name:pname.value,unit:punit.value,base:+pbase.value,conditions:tempConditions};
+ if(!pname.value||!pprice.value)return alert('Fill product details');
+ const product={name:pname.value,price:+pprice.value,unit:punit.value};
  const tx=db.transaction('products','readwrite').objectStore('products');
- tx.put(product).onsuccess=()=>{
-  pname.value='';pbase.value='';punit.value='';tempConditions=[];renderConditions();
-  refreshProducts();
- };
+ tx.put(product).onsuccess=()=>{pname.value='';pprice.value='';loadProducts();};
 }
-function refreshProducts(){
+function loadProducts(){
  billProduct.innerHTML='<option value="">Select product</option>';
+ productList.innerHTML='';
  const store=db.transaction('products').objectStore('products');
  store.openCursor().onsuccess=e=>{
-  const c=e.target.result;if(c){
-   billProduct.innerHTML+=`<option value="${c.value.name}">${c.value.name}</option>`;
-   c.continue();
-  }
+  const c=e.target.result;if(!c)return;
+  const p=c.value;
+  billProduct.innerHTML+=`<option value="${p.name}">${p.name}</option>`;
+  productList.innerHTML+=`<div class="list-item"><div>${p.name}<br><span class="small">₹${p.price}/${p.unit}</span></div><div><button class="secondary" onclick="editProduct('${p.name}',${p.price},'${p.unit}')">Edit</button> <button class="danger" onclick="deleteProduct('${p.name}')">Delete</button></div></div>`;
+  c.continue();
  };
 }
+function editProduct(n,p,u){pname.value=n;pprice.value=p;punit.value=u;}
+function deleteProduct(n){if(!confirm('Delete product?'))return;db.transaction('products','readwrite').objectStore('products').delete(n).onsuccess=loadProducts;}
 
-/* ---------------- BILLING ---------------- */
+/* ===== BILLING ===== */
 let bill=[];
-function getBestPrice(p,qtyKg){
- let matched=null;
- p.conditions.forEach(c=>{
-  const cq=c.unit==='kg'?c.qty:c.qty/1000;
-  if(qtyKg>=cq)matched=c.price;
- });
- return matched!==null?matched:qtyKg*p.base;
-}
 function addToBill(){
  if(!billProduct.value)return alert('Select product');
  if(!billQty.value && !billRs.value)return alert('Enter quantity or rupees');
- const store=db.transaction('products').objectStore('products');
- store.get(billProduct.value).onsuccess=e=>{
-  const p=e.target.result;
-  let qtyKg=0,price=0;
-  if(billRs.value){
-   price=+billRs.value;
-   qtyKg=price/p.base;
-  }else{
-   const q=+billQty.value;
-   qtyKg=billUnit.value==='kg'?q:q/1000;
-   price=getBestPrice(p,qtyKg);
-  }
+ db.transaction('products').objectStore('products').get(billProduct.value).onsuccess=e=>{
+  const p=e.target.result;let qtyKg=0,price=0;
+  if(billRs.value){price=+billRs.value;qtyKg=price/p.price;}
+  else{const q=+billQty.value;qtyKg=billUnit.value==='kg'?q:q/1000;price=qtyKg*p.price;}
   bill.push({name:p.name,qty:qtyKg,price});
-  billQty.value='';billRs.value='';
-  renderBill();
+  billQty.value='';billRs.value='';renderBill();
  };
 }
 function renderBill(){
  let sum=0;billItems.innerHTML='';
- bill.forEach((i,idx)=>{
-  sum+=i.price;
-  billItems.innerHTML+=`<div class="list-item"><div>${i.name}<br><span class="small">${(i.qty*1000).toFixed(0)} g</span></div><div>₹${i.price.toFixed(2)} <button class="danger" onclick="removeItem(${idx})">X</button></div></div>`;
- });
+ bill.forEach((i,idx)=>{sum+=i.price;billItems.innerHTML+=`<div class="list-item"><div>${i.name}<br><span class="small">${(i.qty*1000).toFixed(0)} g</span></div><div>₹${i.price.toFixed(2)} <button class="danger" onclick="removeItem(${idx})">X</button></div></div>`;});
  subtotal.textContent=sum.toFixed(2);
 }
 function removeItem(i){bill.splice(i,1);renderBill();}
 
-/* ---------------- SALES ---------------- */
+/* ===== SALES ===== */
 function nextCustomer(){
  if(!bill.length)return alert('No items');
  const total=bill.reduce((a,b)=>a+b.price,0);
- const sale={date:new Date().toDateString(),total};
- db.transaction('sales','readwrite').objectStore('sales').add(sale).onsuccess=()=>{
-  bill=[];renderBill();refreshToday();
- };
+ db.transaction('sales','readwrite').objectStore('sales').add({date:new Date().toDateString(),total}).onsuccess=()=>{bill=[];renderBill();loadToday();};
 }
-function refreshToday(){
+function loadToday(){
  let sum=0;const today=new Date().toDateString();
  const store=db.transaction('sales').objectStore('sales');
  store.openCursor().onsuccess=e=>{
